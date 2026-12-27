@@ -1,8 +1,9 @@
 /* ==========================================================================
-   EMI Manager — 1-Click GitHub OTA Updater (Capacitor 8 + Capgo)
+   EMI Manager — 1-Click GitHub OTA Updater (Embedded Inside Settings)
    • Calls notifyAppReady() on boot to prevent automatic rollback
+   • Removes floating button & embeds App Version + Check for Update in Settings
+   • Watches dynamic Settings tabs/modals + lights green dot when update ready
    • Primary GitHub Pages + jsDelivr CDN mirror fallback + SHA-256 checksum
-   • Displays clean App Version + 1-click "Check for Update" card
    ========================================================================== */
 
 (function () {
@@ -18,8 +19,7 @@
   }
 
   function getUpdater() {
-    const p = getPlugins();
-    return p.CapacitorUpdater || null;
+    return getPlugins().CapacitorUpdater || null;
   }
 
   function isNewer(remoteVer, localVer) {
@@ -38,6 +38,44 @@
   let installedVer = FALLBACK_VER;
   let updateAvailableVer = '';
   let isChecking = false;
+
+  function showToast(msg, type) {
+    let el = document.getElementById('emi-ota-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'emi-ota-toast';
+      document.body.appendChild(el);
+    }
+    el.className = 'emi-ota-toast ' + (type || 'info');
+    el.textContent = msg;
+    el.style.opacity = '1';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.opacity = '0'; }, 3800);
+  }
+
+  function setStatusText(msg) {
+    const el = document.getElementById('emi-ota-status');
+    if (el) el.textContent = msg;
+  }
+
+  function refreshUI() {
+    const vEl = document.getElementById('emi-ota-ver');
+    if (vEl) vEl.textContent = 'Installed: v' + installedVer;
+
+    const gearDot = document.getElementById('emi-ota-gear-dot');
+    if (gearDot) gearDot.style.display = updateAvailableVer ? 'block' : 'none';
+
+    const badge = document.getElementById('emi-ota-badge');
+    if (badge) {
+      if (updateAvailableVer) {
+        badge.textContent = 'v' + updateAvailableVer + ' Ready';
+        badge.className = 'emi-ota-badge ready';
+      } else {
+        badge.textContent = 'Up to Date';
+        badge.className = 'emi-ota-badge';
+      }
+    }
+  }
 
   async function detectInstalledVersion() {
     const Updater = getUpdater();
@@ -80,42 +118,6 @@
       }
     }
     throw lastErr || new Error('Could not reach update server');
-  }
-
-  function showToast(msg, type) {
-    let el = document.getElementById('emi-ota-toast');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'emi-ota-toast';
-      document.body.appendChild(el);
-    }
-    el.className = 'emi-ota-toast ' + (type || 'info');
-    el.textContent = msg;
-    el.style.opacity = '1';
-    clearTimeout(el._t);
-    el._t = setTimeout(() => { el.style.opacity = '0'; }, 3800);
-  }
-
-  function setStatusText(msg) {
-    const el = document.getElementById('emi-ota-status');
-    if (el) el.textContent = msg;
-  }
-
-  function refreshUI() {
-    const vEl = document.getElementById('emi-ota-ver');
-    if (vEl) vEl.textContent = 'Installed: v' + installedVer;
-    const dot = document.getElementById('emi-ota-dot');
-    if (dot) dot.style.display = updateAvailableVer ? 'block' : 'none';
-    const badge = document.getElementById('emi-ota-badge');
-    if (badge) {
-      if (updateAvailableVer) {
-        badge.textContent = 'v' + updateAvailableVer + ' Ready';
-        badge.className = 'emi-ota-badge ready';
-      } else {
-        badge.textContent = 'Up to Date';
-        badge.className = 'emi-ota-badge';
-      }
-    }
   }
 
   async function checkForUpdate(isManual) {
@@ -200,117 +202,169 @@
     }
   }
 
-  function injectUI() {
+  function injectStyles() {
     if (document.getElementById('emi-ota-styles')) return;
     const style = document.createElement('style');
     style.id = 'emi-ota-styles';
     style.textContent = `
-      #emi-ota-fab {
-        position: fixed; left: 12px; bottom: 72px; z-index: 99990;
-        width: 40px; height: 40px; border-radius: 999px;
-        border: 1.5px solid rgba(59,130,246,.55);
-        background: rgba(15,23,42,.92); color: #e2e8f0;
-        font-size: 16px; display: flex; align-items: center; justify-content: center;
-        box-shadow: 0 6px 18px rgba(0,0,0,.38); cursor: pointer;
-      }
-      #emi-ota-dot {
-        display: none; position: absolute; top: 2px; right: 2px;
-        width: 10px; height: 10px; border-radius: 999px;
-        background: #22c55e; border: 2px solid #0f172a;
-      }
-      #emi-ota-backdrop {
-        position: fixed; inset: 0; z-index: 99995;
-        background: rgba(2,6,23,.72); display: none;
-        align-items: center; justify-content: center; padding: 16px;
-      }
-      #emi-ota-backdrop.open { display: flex; }
-      .emi-ota-card {
-        width: 100%; max-width: 390px; background: #ffffff; color: #0f172a;
-        border-radius: 18px; padding: 16px; font-family: system-ui, -apple-system, sans-serif;
-        box-shadow: 0 20px 45px rgba(0,0,0,.45);
+      .emi-ota-settings-card {
+        background: #0f172a;
+        border: 1px solid #334155;
+        border-radius: 14px;
+        padding: 14px;
+        margin: 14px 0 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-family: system-ui, -apple-system, sans-serif;
+        color: #f8fafc;
+        box-sizing: border-box;
       }
       .emi-ota-row {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
       }
       .emi-ota-title-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-      .emi-ota-title { font-size: 16px; font-weight: 800; color: #0f172a; }
-      .emi-ota-sub { font-size: 13px; color: #64748b; margin-top: 3px; font-weight: 600; }
+      .emi-ota-title { font-size: 14.5px; font-weight: 800; color: #f8fafc; }
+      .emi-ota-sub { font-size: 12.5px; color: #94a3b8; margin-top: 3px; font-weight: 600; }
       .emi-ota-badge {
         font-size: 10.5px; font-weight: 700; padding: 2px 8px;
-        border-radius: 999px; background: #f1f5f9; color: #475569;
+        border-radius: 999px; background: #1e293b;
+        border: 1px solid #475569; color: #cbd5e1;
       }
-      .emi-ota-badge.ready { background: #dcfce7; color: #166534; }
+      .emi-ota-badge.ready {
+        background: rgba(34, 197, 94, 0.18);
+        border-color: rgba(34, 197, 94, 0.5);
+        color: #86efac;
+      }
       .emi-ota-btn {
         border: none; background: #2563eb; color: #ffffff;
-        border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 800;
-        cursor: pointer; white-space: nowrap;
+        border-radius: 10px; padding: 10px 13px; font-size: 12.5px; font-weight: 800;
+        cursor: pointer; white-space: nowrap; flex-shrink: 0;
       }
+      .emi-ota-btn:active { transform: scale(0.97); }
       .emi-ota-btn:disabled { opacity: .65; }
       .emi-ota-status {
-        margin-top: 12px; padding: 9px 11px; border-radius: 10px;
-        background: #f1f5f9; color: #334155; font-size: 12px; font-weight: 600;
+        padding: 8px 10px; border-radius: 9px;
+        background: #1e293b; border: 1px solid #334155;
+        color: #cbd5e1; font-size: 12px; font-weight: 600;
       }
-      .emi-ota-close {
-        margin-top: 10px; width: 100%; border: 1.5px solid #cbd5e1;
-        background: #fff; color: #334155; border-radius: 10px;
-        padding: 9px; font-size: 13px; font-weight: 700; cursor: pointer;
+      #emi-ota-gear-dot {
+        display: none; position: absolute; top: 4px; right: 4px;
+        width: 9px; height: 9px; border-radius: 999px;
+        background: #22c55e; border: 2px solid #0f172a;
+        pointer-events: none;
       }
       .emi-ota-toast {
         position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
         z-index: 99999; max-width: 90vw; padding: 10px 16px; border-radius: 12px;
         font-family: system-ui, sans-serif; font-size: 13px; font-weight: 700;
-        color: #fff; background: #0f172a; box-shadow: 0 10px 25px rgba(0,0,0,.35);
+        color: #fff; background: #0f172a; border: 1px solid #334155;
+        box-shadow: 0 10px 25px rgba(0,0,0,.45);
         transition: opacity .25s ease; pointer-events: none; opacity: 0; text-align: center;
       }
-      .emi-ota-toast.success { background: #065f46; }
-      .emi-ota-toast.error { background: #991b1b; }
+      .emi-ota-toast.success { background: #065f46; border-color: #22c55e; }
+      .emi-ota-toast.error { background: #991b1b; border-color: #ef4444; }
     `;
     document.head.appendChild(style);
+  }
 
-    const fab = document.createElement('button');
-    fab.id = 'emi-ota-fab';
-    fab.type = 'button';
-    fab.title = 'App Version & Updates';
-    fab.innerHTML = '🔄<span id="emi-ota-dot"></span>';
-    fab.onclick = openModal;
-    document.body.appendChild(fab);
+  function isBlockContainer(el) {
+    return el && ['DIV', 'SECTION', 'MAIN', 'ASIDE', 'ARTICLE', 'FORM'].includes(el.tagName);
+  }
 
-    const backdrop = document.createElement('div');
-    backdrop.id = 'emi-ota-backdrop';
-    backdrop.innerHTML = `
-      <div class="emi-ota-card">
-        <div class="emi-ota-row">
-          <div style="min-width:0;">
-            <div class="emi-ota-title-line">
-              <span class="emi-ota-title">📱 App Version</span>
-              <span id="emi-ota-badge" class="emi-ota-badge">Up to Date</span>
-            </div>
-            <div id="emi-ota-ver" class="emi-ota-sub">Installed: v${installedVer}</div>
+  function findSettingsContainer() {
+    const directSelectors = [
+      '#modal-settings .settings-body',
+      '#modal-settings .modal-body',
+      '#settings-modal .modal-body',
+      '#settingsModal .modal-body',
+      '#tab-settings',
+      '#view-settings',
+      '#page-settings',
+      '#screen-settings',
+      '#settings-view',
+      '#settings-tab',
+      '#settings-panel',
+      '#settings-section',
+      '#settings-content',
+      '#settings',
+      '[data-tab="settings"]',
+      '[data-view="settings"]',
+      '[data-page="settings"]'
+    ];
+    for (const sel of directSelectors) {
+      const el = document.querySelector(sel);
+      if (isBlockContainer(el)) {
+        return el.querySelector('.modal-body, .settings-body') || el;
+      }
+    }
+
+    // Fallback: match any Settings heading inside a panel/modal/view
+    const headings = document.querySelectorAll('h1, h2, h3, h4, .modal-title, .section-title');
+    for (const h of headings) {
+      const txt = (h.textContent || '').trim();
+      if (txt.length <= 28 && /\bsettings\b/i.test(txt)) {
+        const host = h.closest('.modal-card, .modal-content, .modal, section, main, [id*="setting" i], [class*="setting" i]');
+        if (isBlockContainer(host)) {
+          return host.querySelector('.modal-body, .settings-body') || host;
+        }
+      }
+    }
+    return null;
+  }
+
+  function attachGearDot() {
+    if (document.getElementById('emi-ota-gear-dot')) return;
+    const btns = document.querySelectorAll('button, [role="button"], a');
+    for (const b of btns) {
+      const id = (b.id || '').toLowerCase();
+      const label = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '')).toLowerCase();
+      if (id.includes('setting') || label.includes('settings') || (b.textContent || '').includes('⚙')) {
+        if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+        const dot = document.createElement('span');
+        dot.id = 'emi-ota-gear-dot';
+        b.appendChild(dot);
+        b.addEventListener('click', () => setTimeout(() => { tryEmbedInSettings(); detectInstalledVersion(); }, 120));
+        break;
+      }
+    }
+  }
+
+  function tryEmbedInSettings() {
+    const oldFab = document.getElementById('emi-ota-fab');
+    if (oldFab) oldFab.remove();
+    const oldBackdrop = document.getElementById('emi-ota-backdrop');
+    if (oldBackdrop) oldBackdrop.remove();
+
+    attachGearDot();
+
+    if (document.getElementById('emi-ota-settings-card')) return true;
+    const target = findSettingsContainer();
+    if (!target) return false;
+
+    const card = document.createElement('div');
+    card.id = 'emi-ota-settings-card';
+    card.className = 'emi-ota-settings-card';
+    card.innerHTML = `
+      <div class="emi-ota-row">
+        <div style="min-width:0;">
+          <div class="emi-ota-title-line">
+            <span class="emi-ota-title">📱 App Version</span>
+            <span id="emi-ota-badge" class="emi-ota-badge">Up to Date</span>
           </div>
-          <button id="emi-ota-check-btn" type="button" class="emi-ota-btn">🔄 Check for Update</button>
+          <div id="emi-ota-ver" class="emi-ota-sub">Installed: v${installedVer}</div>
         </div>
-        <div id="emi-ota-status" class="emi-ota-status">${APP_NAME} — Tap to pull latest GitHub edits.</div>
-        <button id="emi-ota-close-btn" type="button" class="emi-ota-close">Close</button>
+        <button id="emi-ota-check-btn" type="button" class="emi-ota-btn">🔄 Check for Update</button>
       </div>
+      <div id="emi-ota-status" class="emi-ota-status">${APP_NAME} — Pull latest GitHub edits in 1 tap.</div>
     `;
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) closeModal();
-    });
-    document.body.appendChild(backdrop);
-
-    document.getElementById('emi-ota-check-btn').onclick = () => checkForUpdate(true);
-    document.getElementById('emi-ota-close-btn').onclick = closeModal;
-  }
-
-  function openModal() {
-    const el = document.getElementById('emi-ota-backdrop');
-    if (el) el.classList.add('open');
+    target.appendChild(card);
+    document.getElementById('emi-ota-check-btn').addEventListener('click', () => checkForUpdate(true));
     refreshUI();
-  }
-
-  function closeModal() {
-    const el = document.getElementById('emi-ota-backdrop');
-    if (el) el.classList.remove('open');
+    return true;
   }
 
   async function boot() {
@@ -319,17 +373,21 @@
       try { await Updater.notifyAppReady(); } catch (_) {}
     }
 
-    injectUI();
+    injectStyles();
+    tryEmbedInSettings();
     await detectInstalledVersion();
+
+    // Watch for dynamically rendered Settings tabs/modals
+    let obsTimer = null;
+    const obs = new MutationObserver(() => {
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(tryEmbedInSettings, 160);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
     const CapApp = getPlugins().App;
     if (CapApp && typeof CapApp.addListener === 'function') {
       CapApp.addListener('backButton', ({ canGoBack }) => {
-        const bd = document.getElementById('emi-ota-backdrop');
-        if (bd && bd.classList.contains('open')) {
-          closeModal();
-          return;
-        }
         if (canGoBack) window.history.back();
         else if (typeof CapApp.minimizeApp === 'function') CapApp.minimizeApp();
       });
@@ -338,7 +396,7 @@
     setTimeout(() => checkForUpdate(false), 3000);
   }
 
-  window.EmiUpdater = { check: () => checkForUpdate(true), open: openModal, close: closeModal };
+  window.EmiUpdater = { check: () => checkForUpdate(true), embed: tryEmbedInSettings };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
