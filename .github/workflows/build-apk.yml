@@ -1,0 +1,260 @@
+name: Build EMI Manager APK & OTA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Stage Web Assets, Verify HTML & Auto-Link OTA
+        env:
+          BUILD_VER: "1.0.${{ github.run_number }}"
+        run: |
+          mkdir -p build-www
+          if [ -f "www/index.html" ]; then
+            cp -r www/. build-www/
+          else
+            for item in *; do
+              case "$item" in
+                build-www|gh-pages-dir|android|node_modules|ota|package.json|package-lock.json|capacitor.config.json) continue ;;
+                *) cp -r "$item" build-www/ ;;
+              esac
+            done
+          fi
+          echo "{\"version\":\"${BUILD_VER}\"}" > build-www/app-version.json
+          node << 'EOF'
+          const fs = require("fs");
+          const p = "build-www/index.html";
+          if (!fs.existsSync(p)) {
+            console.error("ERROR: index.html is missing!");
+            process.exit(1);
+          }
+          let html = fs.readFileSync(p, "utf8");
+          console.log(`index.html loaded: ${html.length.toLocaleString()} bytes, ${html.split("\n").length.toLocaleString()} lines`);
+
+          html = html.replace(/<script\s+src=["']ota-updater\.js["'][^>]*><\/script>\s*/gi, "");
+          html = html.replace(
+            /if\s*\(\s*['"]serviceWorker['"]\s+in\s+navigator\s*(&&\s*location\.protocol\.startsWith\(\s*['"]http['"]\s*\))?\s*\)/g,
+            "if (!window.Capacitor && 'serviceWorker' in navigator && location.protocol.startsWith('http'))"
+          );
+
+          const lower = html.toLowerCase();
+          const bodyEnd = lower.lastIndexOf("</body>");
+          const htmlEnd = lower.lastIndexOf("</html>");
+          if (bodyEnd === -1 || htmlEnd === -1) {
+            console.error("ERROR: index.html is truncated (missing final </body> or </html>). Re-upload via Upload files.");
+            process.exit(1);
+          }
+
+          const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+          let m;
+          let checked = 0;
+          while ((m = scriptRe.exec(html)) !== null) {
+            const attrs = String(m[1] || "");
+            if (/\bsrc\s*=/i.test(attrs)) continue;
+            if (/\btype\s*=\s*["']?(?:application\/|text\/template)/i.test(attrs)) continue;
+            const body = String(m[2] || "").trim();
+            if (!body) continue;
+            if (/\btype\s*=\s*["']?module/i.test(attrs) || /^\s*(?:import|export)\b/m.test(body)) {
+              checked++;
+              console.log(`Inline script #${checked} (ES module) detected — OK`);
+              continue;
+            }
+            try {
+              new Function(body);
+              checked++;
+              console.log(`Inline script #${checked} syntax verified OK (${body.length.toLocaleString()} chars)`);
+            } catch (err) {
+              console.error(`FATAL JS SYNTAX ERROR in inline script #${checked + 1}:`, err.message);
+              process.exit(1);
+            }
+          }
+
+          html = html.slice(0, bodyEnd) + '\n<script src="ota-updater.js" defer></script>\n' + html.slice(bodyEnd);
+          fs.writeFileSync(p, html, "utf8");
+          console.log("Auto-linked ota-updater.js safely before final </body>");
+          EOF
+
+      - name: Publish OTA Bundle & Web Files to gh-pages
+        env:
+          BUILD_VER: "1.0.${{ github.run_number }}"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p gh-pages-dir
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --branch gh-pages --single-branch "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages-dir
+          else
+            cd gh-pages-dir
+            git init
+            git checkout -b gh-pages
+            git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            cd ..
+          fi
+
+          cp -rf build-www/. gh-pages-dir/
+          mkdir -p gh-pages-dir/ota
+          ls -t gh-pages-dir/ota/bundle-*.zip 2>/dev/null | tail -n +5 | xargs -r rm -f
+
+          (cd build-www && zip -r "../gh-pages-dir/ota/bundle-${BUILD_VER}.zip" * -x ".*" "*/.*")
+          BUNDLE_SHA=$(sha256sum "gh-pages-dir/ota/bundle-${BUILD_VER}.zip" | awk '{print $1}')
+
+          BUNDLE_SHA="$BUNDLE_SHA" BUILD_VER="$BUILD_VER" node -e '
+            const fs = require("fs");
+            const v = process.env.BUILD_VER;
+            const owner = process.env.GITHUB_REPOSITORY.split("/")[0];
+            const repo = process.env.GITHUB_REPOSITORY.split("/")[1];
+            fs.writeFileSync("gh-pages-dir/ota/version.json", JSON.stringify({
+              version: v,
+              checksum: process.env.BUNDLE_SHA,
+              url: `https://${owner}.github.io/${repo}/ota/bundle-${v}.zip`,
+              rawUrl: `https://cdn.jsdelivr.net/gh/${owner}/${repo}@gh-pages/ota/bundle-${v}.zip`
+            }, null, 2));
+          '
+
+          cd gh-pages-dir
+          git config user.name "EMI Manager Updater"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git diff --staged --quiet || (git commit -m "OTA v${BUILD_VER}" && git push origin gh-pages)
+
+  build-android:
+    if: github.event_name == 'workflow_dispatch'
+    needs: publish-ota
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Stage Web Assets, Verify HTML & Auto-Link OTA
+        env:
+          BUILD_VER: "1.0.${{ github.run_number }}"
+        run: |
+          mkdir -p build-www
+          if [ -f "www/index.html" ]; then
+            cp -r www/. build-www/
+          else
+            for item in *; do
+              case "$item" in
+                build-www|gh-pages-dir|android|node_modules|ota|package.json|package-lock.json|capacitor.config.json) continue ;;
+                *) cp -r "$item" build-www/ ;;
+              esac
+            done
+          fi
+          echo "{\"version\":\"${BUILD_VER}\"}" > build-www/app-version.json
+          node << 'EOF'
+          const fs = require("fs");
+          const p = "build-www/index.html";
+          if (!fs.existsSync(p)) {
+            console.error("ERROR: index.html is missing!");
+            process.exit(1);
+          }
+          let html = fs.readFileSync(p, "utf8");
+          html = html.replace(/<script\s+src=["']ota-updater\.js["'][^>]*><\/script>\s*/gi, "");
+          html = html.replace(
+            /if\s*\(\s*['"]serviceWorker['"]\s+in\s+navigator\s*(&&\s*location\.protocol\.startsWith\(\s*['"]http['"]\s*\))?\s*\)/g,
+            "if (!window.Capacitor && 'serviceWorker' in navigator && location.protocol.startsWith('http'))"
+          );
+          const lower = html.toLowerCase();
+          const bodyEnd = lower.lastIndexOf("</body>");
+          const htmlEnd = lower.lastIndexOf("</html>");
+          if (bodyEnd === -1 || htmlEnd === -1) {
+            console.error("ERROR: index.html is truncated.");
+            process.exit(1);
+          }
+          const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+          let m;
+          while ((m = scriptRe.exec(html)) !== null) {
+            const attrs = String(m[1] || "");
+            if (/\bsrc\s*=/i.test(attrs)) continue;
+            if (/\btype\s*=\s*["']?(?:application\/|text\/template)/i.test(attrs)) continue;
+            const body = String(m[2] || "").trim();
+            if (!body) continue;
+            if (/\btype\s*=\s*["']?module/i.test(attrs) || /^\s*(?:import|export)\b/m.test(body)) continue;
+            try {
+              new Function(body);
+            } catch (err) {
+              console.error("FATAL JS SYNTAX ERROR:", err.message);
+              process.exit(1);
+            }
+          }
+          html = html.slice(0, bodyEnd) + '\n<script src="ota-updater.js" defer></script>\n' + html.slice(bodyEnd);
+          fs.writeFileSync(p, html, "utf8");
+          console.log("Verified index.html & auto-linked ota-updater.js");
+          EOF
+
+      - name: Initialize Capacitor 8 & Capgo Updater
+        run: |
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("capacitor.config.json", JSON.stringify({
+              appId: "com.alphaautomobiless.emimanager",
+              appName: "EMI Manager",
+              webDir: "build-www",
+              android: { allowMixedContent: true },
+              plugins: {
+                CapacitorUpdater: {
+                  autoUpdate: false,
+                  appReadyTimeout: 20000,
+                  responseTimeout: 30,
+                  http3: false,
+                  statsUrl: "",
+                  autoDeleteFailed: true,
+                  autoDeletePrevious: true,
+                  resetWhenUpdate: true
+                }
+              }
+            }, null, 2));
+          '
+          npm init -y
+          npm install @capacitor/core@^8.0.0 @capacitor/cli@^8.0.0 @capacitor/android@^8.0.0 @capacitor/app@^8.0.0 @capgo/capacitor-updater@^8
+          npx cap add android
+          npx cap sync android
+
+      - name: Build Android APK (Signed Release if Secrets Set, Else Debug)
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KS_B64" | base64 --decode > app/release-key.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-key.jks" \
+              -Pandroid.injected.signing.store.password="$KS_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            cp app/build/outputs/apk/release/app-release.apk ../EMI-Manager.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../EMI-Manager.apk
+          fi
+
+      - name: Upload EMI Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EMI-Manager-APK
+          path: EMI-Manager.apk
+          if-no-files-found: error
