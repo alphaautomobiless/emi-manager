@@ -1,8 +1,8 @@
 /* ==========================================================================
-   EMI Manager — 1-Click GitHub OTA Updater (Embedded Inside Settings)
+   EMI Manager — 1-Click GitHub OTA Updater
+   • Places "App Version + Check for Update" directly inside ⚙️ -> Cloud Sync
+     right below "📋 2-Minute Google Sheet Setup (Copy Code.gs)"
    • Calls notifyAppReady() on boot to prevent automatic rollback
-   • Removes floating button & embeds App Version + Check for Update in Settings
-   • Watches dynamic Settings tabs/modals + lights green dot when update ready
    • Primary GitHub Pages + jsDelivr CDN mirror fallback + SHA-256 checksum
    ========================================================================== */
 
@@ -62,8 +62,9 @@
     const vEl = document.getElementById('emi-ota-ver');
     if (vEl) vEl.textContent = 'Installed: v' + installedVer;
 
-    const gearDot = document.getElementById('emi-ota-gear-dot');
-    if (gearDot) gearDot.style.display = updateAvailableVer ? 'block' : 'none';
+    document.querySelectorAll('.emi-ota-dot-indicator').forEach((dot) => {
+      dot.style.display = updateAvailableVer ? 'block' : 'none';
+    });
 
     const badge = document.getElementById('emi-ota-badge');
     if (badge) {
@@ -207,12 +208,12 @@
     const style = document.createElement('style');
     style.id = 'emi-ota-styles';
     style.textContent = `
-      .emi-ota-settings-card {
-        background: #0f172a;
-        border: 1px solid #334155;
-        border-radius: 14px;
+      .emi-ota-cloud-card {
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 16px;
         padding: 14px;
-        margin: 14px 0 8px;
+        margin-top: 12px;
         display: flex;
         flex-direction: column;
         gap: 10px;
@@ -230,13 +231,13 @@
       .emi-ota-title { font-size: 14.5px; font-weight: 800; color: #f8fafc; }
       .emi-ota-sub { font-size: 12.5px; color: #94a3b8; margin-top: 3px; font-weight: 600; }
       .emi-ota-badge {
-        font-size: 10.5px; font-weight: 700; padding: 2px 8px;
-        border-radius: 999px; background: #1e293b;
-        border: 1px solid #475569; color: #cbd5e1;
+        font-size: 10.5px; font-weight: 700; padding: 2px 9px;
+        border-radius: 999px; background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.35); color: #cbd5e1;
       }
       .emi-ota-badge.ready {
         background: rgba(34, 197, 94, 0.18);
-        border-color: rgba(34, 197, 94, 0.5);
+        border-color: rgba(34, 197, 94, 0.55);
         color: #86efac;
       }
       .emi-ota-btn {
@@ -247,11 +248,12 @@
       .emi-ota-btn:active { transform: scale(0.97); }
       .emi-ota-btn:disabled { opacity: .65; }
       .emi-ota-status {
-        padding: 8px 10px; border-radius: 9px;
-        background: #1e293b; border: 1px solid #334155;
+        padding: 9px 11px; border-radius: 10px;
+        background: rgba(15, 23, 42, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.22);
         color: #cbd5e1; font-size: 12px; font-weight: 600;
       }
-      #emi-ota-gear-dot {
+      .emi-ota-dot-indicator {
         display: none; position: absolute; top: 4px; right: 4px;
         width: 9px; height: 9px; border-radius: 999px;
         background: #22c55e; border: 2px solid #0f172a;
@@ -271,83 +273,74 @@
     document.head.appendChild(style);
   }
 
-  function isBlockContainer(el) {
-    return el && ['DIV', 'SECTION', 'MAIN', 'ASIDE', 'ARTICLE', 'FORM'].includes(el.tagName);
-  }
-
-  function findSettingsContainer() {
-    const directSelectors = [
-      '#modal-settings .settings-body',
-      '#modal-settings .modal-body',
-      '#settings-modal .modal-body',
-      '#settingsModal .modal-body',
-      '#tab-settings',
-      '#view-settings',
-      '#page-settings',
-      '#screen-settings',
-      '#settings-view',
-      '#settings-tab',
-      '#settings-panel',
-      '#settings-section',
-      '#settings-content',
-      '#settings',
-      '[data-tab="settings"]',
-      '[data-view="settings"]',
-      '[data-page="settings"]'
-    ];
-    for (const sel of directSelectors) {
-      const el = document.querySelector(sel);
-      if (isBlockContainer(el)) {
-        return el.querySelector('.modal-body, .settings-body') || el;
+  function findCloudSyncInsertionAnchor() {
+    // 1. Primary: find "2-Minute Google Sheet Setup (Copy Code.gs)" inside Cloud Login & Auto-Backup
+    const summaries = document.querySelectorAll('summary, details');
+    for (const el of summaries) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/2-minute\s+google\s+sheet\s+setup|copy\s+code\.gs/i.test(txt)) {
+        const detailsEl = el.tagName === 'DETAILS' ? el : (el.closest('details') || el);
+        const parentCard = detailsEl.parentElement;
+        // Place cleanly right below the Google Drive Auto-Sync card (or right under the <details> block)
+        if (
+          parentCard &&
+          parentCard.parentElement &&
+          /google\s+drive\s+auto-sync/i.test(parentCard.textContent || '') &&
+          /gmail\s+account\s+login/i.test(parentCard.parentElement.textContent || '')
+        ) {
+          return { mode: 'after', el: parentCard };
+        }
+        return { mode: 'after', el: detailsEl };
       }
     }
 
-    // Fallback: match any Settings heading inside a panel/modal/view
-    const headings = document.querySelectorAll('h1, h2, h3, h4, .modal-title, .section-title');
+    // 2. Fallback: find "Cloud Login & Auto-Backup" modal header
+    const headings = document.querySelectorAll('h1, h2, h3, h4, div');
     for (const h of headings) {
+      if (h.children.length > 2) continue;
       const txt = (h.textContent || '').trim();
-      if (txt.length <= 28 && /\bsettings\b/i.test(txt)) {
-        const host = h.closest('.modal-card, .modal-content, .modal, section, main, [id*="setting" i], [class*="setting" i]');
-        if (isBlockContainer(host)) {
-          return host.querySelector('.modal-body, .settings-body') || host;
+      if (txt.length <= 45 && /cloud\s+login\s*&\s*auto-backup/i.test(txt)) {
+        const modal = h.closest('[id*="cloud" i], [class*="modal" i]') || h.parentElement;
+        if (modal) {
+          const body = modal.querySelector('.modal-body, [class*="body" i]');
+          if (body) return { mode: 'append', el: body };
         }
       }
     }
     return null;
   }
 
-  function attachGearDot() {
-    if (document.getElementById('emi-ota-gear-dot')) return;
-    const btns = document.querySelectorAll('button, [role="button"], a');
-    for (const b of btns) {
+  function attachStatusDots() {
+    if (document.querySelector('.emi-ota-dot-indicator')) return;
+    const buttons = document.querySelectorAll('button, [role="button"]');
+    for (const b of buttons) {
       const id = (b.id || '').toLowerCase();
-      const label = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '')).toLowerCase();
-      if (id.includes('setting') || label.includes('settings') || (b.textContent || '').includes('⚙')) {
+      const meta = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '')).toLowerCase();
+      if (id.includes('setting') || id.includes('menu') || meta.includes('settings') || meta.includes('cloud sync')) {
         if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
         const dot = document.createElement('span');
-        dot.id = 'emi-ota-gear-dot';
+        dot.className = 'emi-ota-dot-indicator';
         b.appendChild(dot);
-        b.addEventListener('click', () => setTimeout(() => { tryEmbedInSettings(); detectInstalledVersion(); }, 120));
-        break;
+        b.addEventListener('click', () => setTimeout(() => { tryEmbedInCloudSync(); detectInstalledVersion(); }, 120));
       }
     }
   }
 
-  function tryEmbedInSettings() {
+  function tryEmbedInCloudSync() {
     const oldFab = document.getElementById('emi-ota-fab');
     if (oldFab) oldFab.remove();
     const oldBackdrop = document.getElementById('emi-ota-backdrop');
     if (oldBackdrop) oldBackdrop.remove();
 
-    attachGearDot();
+    attachStatusDots();
 
     if (document.getElementById('emi-ota-settings-card')) return true;
-    const target = findSettingsContainer();
-    if (!target) return false;
+    const anchor = findCloudSyncInsertionAnchor();
+    if (!anchor || !anchor.el) return false;
 
     const card = document.createElement('div');
     card.id = 'emi-ota-settings-card';
-    card.className = 'emi-ota-settings-card';
+    card.className = 'emi-ota-cloud-card';
     card.innerHTML = `
       <div class="emi-ota-row">
         <div style="min-width:0;">
@@ -361,7 +354,13 @@
       </div>
       <div id="emi-ota-status" class="emi-ota-status">${APP_NAME} — Pull latest GitHub edits in 1 tap.</div>
     `;
-    target.appendChild(card);
+
+    if (anchor.mode === 'after') {
+      anchor.el.insertAdjacentElement('afterend', card);
+    } else {
+      anchor.el.appendChild(card);
+    }
+
     document.getElementById('emi-ota-check-btn').addEventListener('click', () => checkForUpdate(true));
     refreshUI();
     return true;
@@ -374,14 +373,13 @@
     }
 
     injectStyles();
-    tryEmbedInSettings();
+    tryEmbedInCloudSync();
     await detectInstalledVersion();
 
-    // Watch for dynamically rendered Settings tabs/modals
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
-      obsTimer = setTimeout(tryEmbedInSettings, 160);
+      obsTimer = setTimeout(tryEmbedInCloudSync, 150);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
@@ -396,7 +394,7 @@
     setTimeout(() => checkForUpdate(false), 3000);
   }
 
-  window.EmiUpdater = { check: () => checkForUpdate(true), embed: tryEmbedInSettings };
+  window.EmiUpdater = { check: () => checkForUpdate(true), embed: tryEmbedInCloudSync };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
